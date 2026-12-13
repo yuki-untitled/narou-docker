@@ -1,0 +1,17 @@
+# narou.rb データ
+.narou/
+.narousetting/
+log/
+misc/
+tmp/
+小説データ/
+*.epub
+*.mobi
+*.txt
+
+# Docker
+.env
+
+# OS
+.DS_Store
+Thumbs.db
