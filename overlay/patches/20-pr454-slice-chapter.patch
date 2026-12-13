@@ -1,0 +1,74 @@
+PR #454（未マージ）を元に直したもの: slice_size で分けて変換したとき、2 冊目以降の章見出しが抜ける問題（#453）
+https://github.com/whiteleaf7/narou/pull/454 （2026-04-19）MIT License
+
+PR のままだと、分けた本の最初の話がちょうど新しい章の始まりのとき、その章見出しを前の章で上書きしてしまう。
+また、小見出しは目次のデータにだけ写していて、本文（各話のデータから出る）には出なかった。この 2 つを直した。
+slice_size を使わない（0 の）ときは、何も変わらない。
+仕様: docs/spec/official-narou-policy.md
+
+diff --git a/lib/novelconverter.rb b/lib/novelconverter.rb
+index 1c12a46..63db097 100644
+--- a/lib/novelconverter.rb
++++ b/lib/novelconverter.rb
+@@ -639,7 +639,7 @@ class NovelConverter
+     end
+     if is_hotentry == false && @setting.slice_size > 0 && subtitles.length > @setting.slice_size
+       stream_io.puts "#{@setting.slice_size}話ごとに分割して変換します"
+-      array_of_subtitles = subtitles.each_slice(@setting.slice_size).to_a
++      array_of_subtitles = slice_subtitles(subtitles, @setting.slice_size)
+     else
+       array_of_subtitles = [subtitles]
+     end
+@@ -685,6 +685,38 @@ class NovelConverter
+     result
+   end
+ 
++  #
++  # subtitles を slice_size 話ごとに分ける（PR #454 を元に、章の始まりで分かれたときの上書きを直したもの）
++  #
++  # 2 冊目以降が章の途中から始まると、その本の目次に章見出しが出ない。
++  # そこで、分けた本の最初の話の章（と小見出し）が空なら、その時点の章（と小見出し）を引き継ぐ。
++  # 最初の話がちょうど新しい章の始まりなら、その章のまま（前の章で上書きしない）。
++  # 元の subtitles（目次のデータ）は書き換えず、先頭の話だけ写しを作って差し替える。
++  #
++  def slice_subtitles(subtitles, slice_size)
++    current_chapter = ""
++    current_subchapter = ""
++    subtitles.each_slice(slice_size).map.with_index do |sliced, index|
++      sliced = sliced.dup
++      first = sliced[0]
++      if index > 0 && first["chapter"].to_s.empty? && !current_chapter.empty?
++        inherited = first.merge("chapter" => current_chapter, "inherited_heading" => true)
++        if first["subchapter"].to_s.empty? && !current_subchapter.empty?
++          inherited["subchapter"] = current_subchapter
++        end
++        sliced[0] = inherited
++      end
++      sliced.each do |subinfo|
++        unless subinfo["chapter"].to_s.empty?
++          current_chapter = subinfo["chapter"]
++          current_subchapter = ""
++        end
++        current_subchapter = subinfo["subchapter"] unless subinfo["subchapter"].to_s.empty?
++      end
++      sliced
++    end
++  end
++
+   #
+   # subtitle info から変換処理をする
+   #
+@@ -700,6 +732,13 @@ class NovelConverter
+       section = load_novel_section(subinfo, section_save_dir)
+       if section["chapter"].length > 0
+         section["chapter"] = @converter.convert(section["chapter"], "chapter")
++      elsif subinfo["inherited_heading"]
++        # slice_subtitles で引き継いだ章と小見出し（分けた本の先頭だけ）。
++        # 本文の見出しは、目次のデータではなく、各話のデータ（section）から出るので、ここで入れる
++        section["chapter"] = @converter.convert(subinfo["chapter"], "chapter")
++        if section["subchapter"].to_s.empty? && !subinfo["subchapter"].to_s.empty?
++          section["subchapter"] = subinfo["subchapter"]
++        end
+       end
+ 
+       @inspector.subtitle = section["subtitle"]

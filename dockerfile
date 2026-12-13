@@ -49,16 +49,29 @@ RUN LATEST_URL=$(curl -s https://api.github.com/repos/kyukyunyorituryo/AozoraEpu
 COPY overlay/ overlay/
 
 # サイト構造変更への追従 (PR456, 本家未マージのためビルド時に最新差分を取得して適用) と
+# 未マージの PR を元にした修正 (overlay/patches/*.patch。PR458: サイトごとのダウンロード間隔、PR454 を直したもの: 分けて変換したときの章見出し) と
 # Linux/Docker環境の403 Forbidden対策 (wgetベース取得方式への置き換え) と
 # https のリバースプロキシ越しの WebSocket 対応 (overlay/websocket_https.rb で narou.library.js を書き換え)
 # https://github.com/whiteleaf7/narou/pull/456
 # 取得失敗（HTTPエラー・空応答・エラーページ）を検知するため、パイプせず一旦ファイルに保存して検証する
+# パッチを当てたあと、書き換えた Ruby のファイルを ruby -c で確かめる（当て損ないを、動かす前に見つける）
+# PR456 の差分は Docker のキャッシュに残るので、最新を取り直すときは PR456_REF を変えてビルドする:
+#   docker compose build --build-arg PR456_REF=$(date +%Y%m%d)
 # 仕様: docs/spec/official-narou-policy.md
-RUN NAROU_GEM_DIR=$(gem environment gemdir)/gems/narou-* && \
+ARG PR456_REF=
+RUN echo "PR456_REF=${PR456_REF}" && \
+    NAROU_GEM_DIR=$(gem environment gemdir)/gems/narou-* && \
     curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
       https://patch-diff.githubusercontent.com/raw/whiteleaf7/narou/pull/456.diff -o pr456.diff && \
     grep -q '^diff --git' pr456.diff && \
     patch -d $NAROU_GEM_DIR -p1 < pr456.diff && \
+    for p in overlay/patches/*.patch; do \
+      echo "applying $p" && \
+      patch -d $NAROU_GEM_DIR -p1 --forward --no-backup-if-mismatch < "$p" || exit 1; \
+    done && \
+    for f in lib/downloader.rb lib/command/setting.rb lib/novelconverter.rb; do \
+      ruby -c $NAROU_GEM_DIR/$f > /dev/null || exit 1; \
+    done && \
     ruby overlay/websocket_https.rb $NAROU_GEM_DIR && \
     cp overlay/wget.rb overlay/extension.rb $NAROU_GEM_DIR/lib/
 

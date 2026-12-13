@@ -8,7 +8,7 @@
 
 ## 概要
 
-TrueNAS Scale での運用を想定し、公式 narou.rb（[whiteleaf7/narou](https://github.com/whiteleaf7/narou), rubygems.org 配信の最新リリース）をそのまま利用したカスタムビルド版です。
+セルフホスティング環境での運用を想定し、公式 narou.rb（[whiteleaf7/narou](https://github.com/whiteleaf7/narou), rubygems.org 配信の最新リリース）をそのまま利用したカスタムビルド版です。
 
 > **謝辞**: narou.rb を開発された [whiteleaf7](https://github.com/whiteleaf7) 氏、改造版 AozoraEpub3 を開発された [kyukyunyorituryo](https://github.com/kyukyunyorituryo) 氏に深く感謝いたします。
 
@@ -22,6 +22,8 @@ TrueNAS Scale での運用を想定し、公式 narou.rb（[whiteleaf7/narou](ht
 - **https のリバースプロキシ対応** - https で開いたときだけ、WebSocket を同じホストの `/ws` に `wss://` でつなぐ（[リバースプロキシ（https）で使う](#リバースプロキシhttpsで使う)）
 - **サイト構造変更への自動追従** - 本家未マージの [PR #456](https://github.com/whiteleaf7/narou/pull/456)（小説家になろう・ハーメルン・カクヨム・暁等のページ構造修正）をビルド時に最新差分で取得・適用
 - **Linux/Docker 環境の403 Forbidden対策** - Rumia 版の `wget` ベース取得方式（MIT License）を移植し、User-Agent反映・ハーメルン403問題を解消
+- **サイトごとのダウンロード間隔**（[PR #458](https://github.com/whiteleaf7/narou/pull/458)）- `narou s download.interval-by-domain=ncode.syosetu.com=4.0` のように、サイトごとに各話の待ち時間を決められる
+- **分けて変換したときの章見出しの修正**（[PR #454](https://github.com/whiteleaf7/narou/pull/454) を元に直したもの）- `slice_size` で分けた 2 冊目以降にも、章見出しが出る
 - **kindlegen 統合** - Kindle (MOBI) 形式への変換対応
 
 > **注意**: narou.rb 本体は [whiteleaf7/narou](https://github.com/whiteleaf7/narou)（公式・rubygems.org 配信版）を使用しています。gem リリース自体は更新が止まっていますが、サイト構造変更への追従とLinux環境の403対策はこのリポジトリで別途対応しています（詳細は [docs/spec/official-narou-policy.md](docs/spec/official-narou-policy.md)）。
@@ -33,7 +35,7 @@ narou-docker/
 ├── dockerfile                        # イメージ定義
 ├── docker-compose.yml                # 起動設定
 ├── init.sh                           # 初期化スクリプト
-├── overlay/                          # narou.rb本体に上書き・書き換えするファイル（403対策、https の WebSocket 対応）
+├── overlay/                          # narou.rb本体に上書き・書き換えするファイル（403対策、https の WebSocket 対応、未マージの PR のパッチ）
 ├── docs/spec/official-narou-policy.md # narou.rb の入手元とパッチの方針（仕様）
 ├── LICENSE                           # MIT License
 └── README.md                         # このファイル
@@ -81,6 +83,15 @@ narou.example.com {
 - Web UI には認証が無いので、インターネットには公開せず、家の中や VPN（Tailscale など）の内側だけで使ってください
 - 変更前のイメージの JS がブラウザに残っていると、作品一覧が出ないことがあります。強制再読み込みしてください
 
+### PR #456 の最新の差分を取り込む
+
+サイト構造変更への追従（PR #456）は、ビルドのときに最新の差分を取ってきます。ただし Docker はその結果をキャッシュするので、普通に `docker compose build` しても取り直しません。PR #456 が更新されたら（例: ハーメルンの目次の修正）、次のようにビルドし直します。
+
+```bash
+docker compose build --build-arg PR456_REF=$(date +%Y%m%d)
+docker compose up -d
+```
+
 ### 定期実行（cron など）
 
 起動中のコンテナで `narou update` を定期実行する場合は、`-T` を付けたうえで標準入力を `/dev/null` にしてください。
@@ -90,6 +101,24 @@ docker compose exec -T narou narou update </dev/null
 ```
 
 narou.rb は標準入力が端末でないとき、パイプで作品 ID の一覧が渡されたとみなして入力を待ちます。`-T` だけで標準入力を閉じないと、何も表示されないまま止まることがあります。
+
+### 表紙を付ける（narou-cover）
+
+[narou-cover](https://github.com/yuki-untitled/narou-cover) を一緒に動かすと、小説に書籍版の書影で表紙を付けられます。表紙を選ぶと、小説のフォルダに `cover.jpg` を置いて変換し直すので、EPUB・Kindle（MOBI）に表紙が入ります。
+
+- Google Books（API キー）・Open Library・openBD から書影を探す。ブラウザで見つけた画像を貼り付けて使うこともできる
+- 番外編に本編の表紙を使う、巻数の順に並べる、作者の名前の変更などで重なった作品の一覧、なども
+- narou の Web UI の変換の API を使うので、Docker のソケットは渡さない
+
+narou-cover は、この narou と同じ Docker ネットワークに入って `http://narou:33000` につなぎ、このフォルダ（小説データのある場所）を読み書きします。narou-cover の `.env` は次のようにします（このリポジトリを `narou-docker` というフォルダに clone した場合）。
+
+```sh
+NAROU_DIR=/path/to/narou-docker      # このフォルダ（.narou と 小説データ がある場所）
+NAROU_NETWORK=narou-docker_default   # <このフォルダの名前>_default
+NAROU_URL=http://narou:33000
+```
+
+詳しくは [narou-cover の README](https://github.com/yuki-untitled/narou-cover) を見てください。
 
 ## 設定
 
